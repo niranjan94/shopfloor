@@ -168,6 +168,17 @@ Notes:
 - The workflow's default `GITHUB_TOKEN` is acceptable here. Cascading-trigger suppression does not bite (there's no downstream pipeline), and the self-review restriction doesn't apply (the PR author is human, not the bot).
 - Shopfloor refuses to route in this mode when the PR already carries Shopfloor metadata, so the review-only workflow and the full pipeline never double-review the same PR.
 
+## Incremental re-review
+
+| Input                          | Default | Description                                                                                                                                                                                                                     |
+| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `review_scope`                 | `full`  | `full`: every push re-reviews the whole PR diff (the default, unchanged). `incremental`: a `synchronize` push reviews only the commits since the last complete Shopfloor review, with that review's open findings carried over. |
+| `review_incremental_max_lines` | `"400"` | Largest change (added + deleted lines, PR files only) since the last review that is reviewed incrementally. Larger pushes get a full review.                                                                                    |
+| `review_incremental_model`     | `""`    | Model for every lens on incremental runs. Blank keeps each lens's model.                                                                                                                                                        |
+| `review_incremental_effort`    | `""`    | Effort for every lens on incremental runs. Blank keeps each lens's effort.                                                                                                                                                      |
+
+A full review still runs on `opened` / `reopened` / `ready_for_review`, when there is no earlier complete Shopfloor review, after a force-push or rebase, when the change is over the threshold, and when the compare or fetch fails. Open findings from the earlier review keep the PR at REQUEST_CHANGES until the lens that raised them marks them fixed. See the README's "Incremental re-review" section for the full rules and a workflow example with a `concurrency` group that cancels a superseded review.
+
 ## Split-runner mode
 
 By default Shopfloor runs as a single GitHub Actions job per event. For larger repos that want different runners per stage — typically a small runner for triage/spec/plan/review and a beefier one for implement — split the workflow into a `resolve` router job and one or more `execute` jobs gated on the router's `stage` output. See [`examples/shopfloor-split-runners.yml`](../../examples/shopfloor-split-runners.yml) for the full pattern.

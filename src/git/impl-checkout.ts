@@ -152,6 +152,53 @@ export async function prepareReviewBase(
   await fetchReviewBase({ cwd: opts.cwd, baseRef: opts.baseRef, remote });
 }
 
+export interface FetchReviewCommitsOpts {
+  cwd: string;
+  // Full commit SHAs to fetch (the incremental review's baseline and head).
+  shas: string[];
+  /** Override the remote name. Defaults to "origin". */
+  remote?: string;
+}
+
+export interface PrepareReviewDeltaOpts extends FetchReviewCommitsOpts {
+  owner: string;
+  repo: string;
+  token: string;
+}
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+// Fetches the given commits at depth 1 so an incremental review can run a
+// two-dot `git diff <baseline> <head>`. Like the base fetch, a tree-snapshot
+// diff needs no shared history, so depth 1 is enough. SHAs come from the
+// GitHub API; they are still checked so nothing that looks like an option
+// reaches git.
+export async function fetchReviewCommits(
+  opts: FetchReviewCommitsOpts,
+): Promise<void> {
+  const remote = opts.remote ?? "origin";
+  for (const sha of opts.shas) {
+    if (!FULL_SHA.test(sha)) {
+      throw new Error(`refusing to fetch '${sha}': not a full commit SHA`);
+    }
+  }
+  await runGit(opts.cwd, [
+    "fetch",
+    "--no-tags",
+    "--depth=1",
+    remote,
+    ...opts.shas,
+  ]);
+}
+
+export async function prepareReviewDelta(
+  opts: PrepareReviewDeltaOpts,
+): Promise<void> {
+  const remote = opts.remote ?? "origin";
+  await setRemoteWithToken(opts.cwd, remote, opts.owner, opts.repo, opts.token);
+  await fetchReviewCommits({ cwd: opts.cwd, shas: opts.shas, remote });
+}
+
 export interface CheckoutImplBranchOpts {
   cwd: string;
   branchName: string;

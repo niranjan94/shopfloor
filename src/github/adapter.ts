@@ -137,6 +137,7 @@ export interface OctokitLike {
         repo: string;
         pull_number: number;
         per_page?: number;
+        page?: number;
       }): Promise<{
         data: Array<{
           id: number;
@@ -197,6 +198,21 @@ export interface OctokitLike {
         content: string;
         sha?: string;
       }): Promise<unknown>;
+      compareCommitsWithBasehead(params: {
+        owner: string;
+        repo: string;
+        basehead: string;
+      }): Promise<{
+        data: {
+          status: string;
+          files?: Array<{
+            filename: string;
+            additions: number;
+            deletions: number;
+            status: string;
+          }>;
+        };
+      }>;
     };
     git: {
       getRef(params: {
@@ -739,6 +755,65 @@ export class GitHubAdapter {
       state: r.state.toLowerCase(),
       submitted_at: r.submitted_at,
     }));
+  }
+
+  // Every review on the PR, following pagination. listPrReviews reads only the
+  // first page; incremental re-review needs the latest Shopfloor verdict even on
+  // a PR with more than 100 reviews.
+  async listAllPrReviews(prNumber: number): Promise<PrReviewRow[]> {
+    const all: PrReviewRow[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.octokit.rest.pulls.listReviews({
+        ...this.repo,
+        pull_number: prNumber,
+        per_page: 100,
+        page,
+      });
+      all.push(
+        ...res.data.map((r) => ({
+          id: r.id,
+          user: r.user as { login: string } | null,
+          body: r.body ?? "",
+          commit_id: r.commit_id,
+          state: r.state.toLowerCase(),
+          submitted_at: r.submitted_at,
+        })),
+      );
+      if (res.data.length < 100) break;
+      page++;
+    }
+    return all;
+  }
+
+  // Three-dot compare of two commits. `status` is "ahead" or "identical" when
+  // `base` is an ancestor of `head`, and "diverged" / "behind" otherwise (a
+  // force-push or rebase). GitHub returns at most 300 files without paging.
+  async compareCommits(
+    base: string,
+    head: string,
+  ): Promise<{
+    status: string;
+    files: Array<{
+      filename: string;
+      additions: number;
+      deletions: number;
+      status: string;
+    }>;
+  }> {
+    const res = await this.octokit.rest.repos.compareCommitsWithBasehead({
+      ...this.repo,
+      basehead: `${base}...${head}`,
+    });
+    return {
+      status: res.data.status,
+      files: (res.data.files ?? []).map((f) => ({
+        filename: f.filename,
+        additions: f.additions,
+        deletions: f.deletions,
+        status: f.status,
+      })),
+    };
   }
 
   async listPrReviewComments(prNumber: number): Promise<PrReviewCommentRow[]> {

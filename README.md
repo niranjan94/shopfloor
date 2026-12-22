@@ -135,6 +135,59 @@ Common overrides:
     github_app_private_key: ${{ secrets.SHOPFLOOR_GITHUB_APP_PRIVATE_KEY }}
 ```
 
+### Incremental re-review (opt-in)
+
+By default every push to a pull request gets a full review: all four lenses re-read the whole PR diff. On a long-running PR most pushes change a few lines, often fixes for the review's own comments, yet each one pays for a full re-read. Set `review_scope: incremental` to review only what changed since the last complete Shopfloor review:
+
+```yaml
+name: Shopfloor Review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# A newer push cancels the review still running for the previous one. A
+# cancelled run posts nothing, so the next run's delta covers both pushes.
+concurrency:
+  group: shopfloor-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: niranjan94/shopfloor@v2
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          review_only: "true"
+          review_scope: incremental
+          # Optional: up to how many changed lines a push is reviewed as a delta.
+          review_incremental_max_lines: "400"
+          # Optional: a lighter effort (or model) for those small re-reviews.
+          review_incremental_effort: medium
+```
+
+| Input                          | Default | Notes                                                                                                                       |
+| ------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `review_scope`                 | `full`  | `full` re-reviews the whole PR on every push (unchanged behaviour). `incremental` reviews only the new commits when it can. |
+| `review_incremental_max_lines` | `400`   | Largest change (added + deleted lines in the PR's files since the last review) reviewed as a delta.                         |
+| `review_incremental_model`     | `""`    | Model for every lens on incremental runs. Blank keeps each lens's normal model.                                             |
+| `review_incremental_effort`    | `""`    | Effort (`low`/`medium`/`high`/`xhigh`) for every lens on incremental runs. Blank keeps each lens's normal effort.           |
+
+How it works:
+
+- **What counts as the last review.** A complete review (every lens returned a verdict and could read the diff) ends with a hidden `<!-- shopfloor-review-state:… -->` block: the commit it reviewed and the findings still open there. On a `synchronize` push, Shopfloor takes the latest Shopfloor APPROVE / REQUEST_CHANGES review, checks that its state block names the review's own `commit_id`, and reviews the change from that commit to the new head (`git diff <reviewed> <head>`). Lenses may still read any file, and the whole PR diff, for context.
+- **Earlier findings carry over.** Each lens gets the open findings in its own category and must mark each one `fixed` or `open` at the new head. A finding stays open unless its lens explicitly says it is fixed; a lens that fails or cannot read the diff keeps all of its findings open. Open findings keep the verdict at REQUEST_CHANGES and are listed in the review body (they are not re-posted inline). The PR is approved only when no earlier finding is open and the new commits raise nothing.
+- **When it falls back to a full review.** The event is `opened`, `reopened`, `ready_for_review` or anything other than `synchronize`; there is no earlier Shopfloor review, or the latest one has no state block (it predates this setting, a lens failed, or a human dismissed it); the reviewed commit is not an ancestor of the head (force-push or rebase); the change in the PR's files is over `review_incremental_max_lines`, or the compare hits GitHub's 300-file limit; the new commits touch only files outside the PR diff (for example a merge from the base branch); or the compare or commit fetch fails. A full review in this mode also writes a state block, so the next push can be incremental again.
+- **Merges from the base branch.** Files changed only by the merge are left out of the delta and its line count.
+
 ### Per-stage runners (advanced)
 
 By default Shopfloor runs as a single GitHub Actions job per event (`mode: auto`).

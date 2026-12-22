@@ -1,5 +1,5 @@
 import type { StageContext } from "../_shared/context.js";
-import type { LensDecision, LensName } from "./decision.js";
+import type { LensName, LensResult } from "./decision.js";
 import { runBugsLens } from "./lenses/bugs/runner.js";
 import { runComplianceLens } from "./lenses/compliance/runner.js";
 import { runSecurityLens } from "./lenses/security/runner.js";
@@ -8,14 +8,14 @@ import { runSmellsLens } from "./lenses/smells/runner.js";
 
 export interface LensOutcome {
   lens: LensName;
-  decision: LensDecision | null;
+  decision: LensResult | null;
   error: { kind: string; message: string } | null;
 }
 
 const LENSES: ReadonlyArray<
   readonly [
     LensName,
-    (ctx: StageContext, args: LensRunnerArgs) => Promise<LensDecision>,
+    (ctx: StageContext, args: LensRunnerArgs) => Promise<LensResult>,
   ]
 > = [
   ["compliance", runComplianceLens],

@@ -7,6 +7,10 @@ import { applyPlan } from "./stages/plan/apply.js";
 import { runPlan } from "./stages/plan/runner.js";
 import { aggregateFindings } from "./stages/review/aggregate.js";
 import { applyReview } from "./stages/review/apply.js";
+import {
+  deltaDiffCommand,
+  resolveReviewScope,
+} from "./stages/review/incremental.js";
 import { runReview } from "./stages/review/runner.js";
 import { applySpec } from "./stages/spec/apply.js";
 import { runSpec } from "./stages/spec/runner.js";
@@ -267,6 +271,15 @@ export const RUNNERS: Record<Stage, StageHandler> = {
         })),
       );
 
+      // review_scope: incremental (opt-in) reviews only the commits since the
+      // last complete Shopfloor review when it safely can; every other case,
+      // and the default `full` scope, reviews the whole PR as before.
+      const incremental = ctx.config.reviewScope === "incremental";
+      const scope = incremental
+        ? await resolveReviewScope(ctx, changedFiles)
+        : null;
+      const delta = scope?.scope === "incremental" ? scope : null;
+
       const outcomes = await runReview(ctx, {
         iteration,
         baseRef: ctx.pr.baseRef,
@@ -274,6 +287,18 @@ export const RUNNERS: Record<Stage, StageHandler> = {
         planFileContents,
         issueBody,
         previousReviewCommentsJson,
+        ...(delta
+          ? {
+              incremental: {
+                baselineSha: delta.baselineSha,
+                headSha: delta.headSha,
+                deltaFiles: delta.deltaFiles,
+                deltaLines: delta.deltaLines,
+                deltaDiffCommand: deltaDiffCommand(delta),
+                priorFindings: delta.priorFindings,
+              },
+            }
+          : {}),
       });
 
       const aggregate = aggregateFindings({
@@ -288,6 +313,16 @@ export const RUNNERS: Record<Stage, StageHandler> = {
         confidenceThreshold: CONFIDENCE_THRESHOLD,
         currentErrorCount: errorCount,
         maxConsecutiveReviewErrors,
+        ...(delta
+          ? {
+              incremental: {
+                baselineSha: delta.baselineSha,
+                deltaLines: delta.deltaLines,
+                priorFindings: delta.priorFindings,
+              },
+            }
+          : {}),
+        ...(incremental ? { recordState: { headSha: ctx.pr.headSha } } : {}),
       });
 
       // Pipeline mode (Shopfloor-authored impl PRs) writes pipeline-state

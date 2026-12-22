@@ -36,6 +36,10 @@ export function makeMockGithub() {
     upsertIssueMetadata: vi.fn().mockResolvedValue(undefined),
     getPrReviewsAtSha: vi.fn().mockResolvedValue([]),
     listPrReviews: vi.fn().mockResolvedValue([]),
+    listAllPrReviews: vi.fn().mockResolvedValue([]),
+    compareCommits: vi
+      .fn()
+      .mockResolvedValue({ status: "identical", files: [] }),
     listPrReviewComments: vi.fn().mockResolvedValue([]),
     listIssueComments: vi.fn().mockResolvedValue([]),
     getDefaultBranch: vi.fn().mockResolvedValue("main"),

@@ -38,6 +38,7 @@ The `dist/index.cjs` bundle is committed (standard JS Action pattern). CI fails 
 | `src/stages/<stage>/decision.ts` | Zod schema for the agent's structured output                                            |
 | `src/stages/<stage>/prompt.*.md` | Inlined-at-build-time prompt templates                                                  |
 | `src/stages/review/aggregate.ts` | Dedupe + confidence-filter + verdict for the 4-lens review matrix                       |
+| `src/stages/review/incremental.ts` | `review_scope: incremental`: baseline selection, delta plan, hidden review-state block |
 | `src/tools/update-progress.ts`   | The one MCP tool exposed to the implement stage                                         |
 
 ## Stage Flow
@@ -87,6 +88,10 @@ Shopfloor-Plan-Path: <path>        # optional, when triage detects a supplied pl
 ## review_only flow
 
 When `review_only: "true"` and the event is a `pull_request` on a human-authored PR (no Shopfloor footer), the orchestrator calls `resolveReviewOnly` instead of `resolveStage`. The review runs stateless: iteration forced to 0, max-iterations forced to infinity, no label flips on the PR, no footer mutations. Each push is reviewed fresh. Suppressed when the PR is closed, draft, carries `shopfloor:skip-review`, or already carries Shopfloor metadata.
+
+## Incremental re-review
+
+`review_scope: incremental` (opt-in; default `full` is unchanged) makes a `synchronize` push review only the commits since the last complete Shopfloor review. A complete review (no failed or blocked lens) appends a hidden `<!-- shopfloor-review-state:<base64 json> -->` block to its body with the reviewed SHA and the findings still open. `selectBaseline` reads the latest Shopfloor APPROVE / REQUEST_CHANGES review; `planReviewScope` falls back to a full review on any event other than `synchronize`, a missing or unusable state block, a non-ancestor baseline (force-push / rebase), a delta over `review_incremental_max_lines`, or any compare / fetch failure. Lenses get the open findings in their own category and report `prior_findings: [{id, status}]`; the aggregator keeps every finding open unless its owning lens marks it `fixed`, and approves only when none remain.
 
 ## Auth
 

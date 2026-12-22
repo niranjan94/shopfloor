@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   checkoutImplBranch,
   fetchReviewBase,
+  fetchReviewCommits,
   prepareImplCheckout,
   prepareReviewBase,
   pushImplCommits,
@@ -336,6 +337,66 @@ describe("fetchReviewBase", () => {
       "HEAD",
     ]);
     expect(changed).toBe("feature.txt");
+  });
+});
+
+describe("fetchReviewCommits", () => {
+  let scratch: Scratch;
+  beforeEach(() => {
+    scratch = makeScratch();
+  });
+  afterEach(() => scratch.cleanup());
+
+  it("fetches two commits by SHA so a two-dot diff between them works", async () => {
+    // Two pushes on a PR branch: the commit an earlier review saw, then the
+    // new head. The review checkout knows neither.
+    const seedSha = await git(scratch.workDir, ["rev-parse", "HEAD"]);
+    const other = mkdtempSync(join(tmpdir(), "shopfloor-delta-"));
+    try {
+      gitSync(other, ["clone", "-q", scratch.remoteDir, "."]);
+      gitSync(other, ["config", "user.email", "t@t"]);
+      gitSync(other, ["config", "user.name", "t"]);
+      gitSync(other, ["checkout", "-q", "-b", "feature"]);
+      writeFileSync(join(other, "a.txt"), "a\n");
+      gitSync(other, ["add", "a.txt"]);
+      gitSync(other, ["commit", "-q", "-m", "first push"]);
+      const reviewed = spawnSync("git", ["-C", other, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      writeFileSync(join(other, "b.txt"), "b\n");
+      gitSync(other, ["add", "b.txt"]);
+      gitSync(other, ["commit", "-q", "-m", "second push"]);
+      const head = spawnSync("git", ["-C", other, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      gitSync(other, ["push", "-q", "origin", "feature"]);
+      expect(reviewed).not.toBe(seedSha);
+
+      await fetchReviewCommits({
+        cwd: scratch.workDir,
+        shas: [reviewed, head],
+        remote: "origin",
+      });
+
+      const changed = await git(scratch.workDir, [
+        "diff",
+        "--name-only",
+        reviewed,
+        head,
+      ]);
+      expect(changed).toBe("b.txt");
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses anything that is not a full commit SHA", async () => {
+    await expect(
+      fetchReviewCommits({
+        cwd: scratch.workDir,
+        shas: ["--upload-pack=evil"],
+      }),
+    ).rejects.toThrow(/not a full commit SHA/);
   });
 });
 

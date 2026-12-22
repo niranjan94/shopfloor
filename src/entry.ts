@@ -18,6 +18,7 @@ import { applyGitIdentity, resolveBotIdentity } from "./git/identity.js";
 import {
   prepareImplCheckout,
   prepareReviewBase,
+  prepareReviewDelta,
   pushImplCommits,
   tokenResolverFor,
 } from "./git/impl-checkout.js";
@@ -88,6 +89,10 @@ const INPUT_KEYS = [
   "plan_timeout_ms",
   "impl_timeout_ms",
   "review_timeout_ms_per_lens",
+  "review_scope",
+  "review_incremental_max_lines",
+  "review_incremental_model",
+  "review_incremental_effort",
   "review_only",
   "mode",
   "stages",
@@ -219,6 +224,16 @@ export async function runEntry(deps: RunEntryDeps = {}): Promise<void> {
       async prepareReviewBase(opts) {
         const token = await resolveGitToken();
         await prepareReviewBase({
+          cwd: process.cwd(),
+          owner,
+          repo,
+          token,
+          ...opts,
+        });
+      },
+      async prepareReviewDelta(opts) {
+        const token = await resolveGitToken();
+        await prepareReviewDelta({
           cwd: process.cwd(),
           owner,
           repo,

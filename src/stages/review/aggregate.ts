@@ -1,4 +1,9 @@
-import type { Category, LensName, ReviewComment } from "./decision.js";
+import {
+  type Category,
+  LENS_CATEGORY,
+  type LensName,
+  type ReviewComment,
+} from "./decision.js";
 import {
   buildPositionMap,
   type DiffFilePatch,
@@ -9,6 +14,7 @@ import {
   LENS_LABEL,
   SHOPFLOOR_REVIEW_MARKER,
 } from "./format.js";
+import { encodeReviewState, type PriorFinding } from "./incremental.js";
 import type { LensOutcome } from "./runner.js";
 
 export interface AggregateInput {
@@ -24,6 +30,20 @@ export interface AggregateInput {
   // failure. Both are irrelevant (0 / infinity) in reviewOnly mode.
   currentErrorCount?: number;
   maxConsecutiveReviewErrors?: number;
+  // review_scope: incremental only. Set when this run reviewed just the change
+  // since `baselineSha`; `priorFindings` are that review's open findings, each
+  // judged fixed or open by the lens that owns its category.
+  incremental?: {
+    baselineSha: string;
+    deltaLines: number;
+    priorFindings: PriorFinding[];
+  };
+  // review_scope: incremental only (full and incremental runs alike). When set,
+  // a complete review (no failed or blocked lens) appends a hidden state block
+  // recording `headSha` and the findings still open, which the next push uses
+  // as its baseline. Unset in the default `full` scope, so the review body is
+  // unchanged.
+  recordState?: { headSha: string };
 }
 
 export type AggregateOutcome =
@@ -63,12 +83,7 @@ function renderLensFailure(f: {
   return `- The ${LENS_LABEL[f.lens]} check did not finish (${f.kind}): ${f.message}`;
 }
 
-const SOURCE_CATEGORY: Record<LensName, Category> = {
-  compliance: "compliance",
-  bugs: "bug",
-  security: "security",
-  smells: "smell",
-};
+const SOURCE_CATEGORY = LENS_CATEGORY;
 
 function tokenOverlap(a: string, b: string): number {
   const aSet = new Set(
@@ -177,6 +192,24 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
     (c) => c.confidence >= input.confidenceThreshold,
   );
 
+  // Incremental carry-over. A prior finding counts as fixed only when the lens
+  // that owns its category ran, could read the diff, and reported it fixed.
+  // Silence, a failed lens or a blocked lens all keep it open.
+  const priorFindings = input.incremental?.priorFindings ?? [];
+  const fixedPriorIds = new Set<string>();
+  for (const s of succeeded) {
+    if (s.decision.verdict === "blocked") continue;
+    const own = new Set(
+      priorFindings
+        .filter((f) => f.category === SOURCE_CATEGORY[s.lens])
+        .map((f) => f.id),
+    );
+    for (const st of s.decision.prior_findings ?? []) {
+      if (st.status === "fixed" && own.has(st.id)) fixedPriorIds.add(st.id);
+    }
+  }
+  const stillOpenPrior = priorFindings.filter((f) => !fixedPriorIds.has(f.id));
+
   const allCleanVerdicts =
     succeeded.length > 0 &&
     succeeded.every((s) => s.decision.verdict === "clean");
@@ -184,15 +217,52 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
   const noLensFailures = failedLenses.length === 0;
   const noBlockedLenses = blockedLenses.length === 0;
 
+  // Every lens ran and could read the diff, so this review can serve as the
+  // next push's incremental baseline.
+  const completeReview = noLensFailures && noBlockedLenses;
+  const stateBlock = (openNew: ReviewComment[]): string[] => {
+    if (!input.recordState || !completeReview) return [];
+    const sha = input.recordState.headSha;
+    const block = encodeReviewState({
+      sha,
+      open: [
+        ...stillOpenPrior,
+        ...openNew.map((c, i) => ({
+          id: `${sha.slice(0, 12)}-${i + 1}`,
+          path: c.path,
+          line: c.line,
+          side: c.side,
+          category: c.category,
+          confidence: c.confidence,
+          body: c.body,
+        })),
+      ],
+    });
+    return block ? ["", block] : [];
+  };
+  const scopeNote = input.incremental
+    ? `<sub>Incremental review: the ${input.incremental.deltaLines} changed line${
+        input.incremental.deltaLines === 1 ? "" : "s"
+      } since \`${input.incremental.baselineSha.slice(0, 7)}\`.${
+        fixedPriorIds.size > 0
+          ? ` ${fixedPriorIds.size} earlier issue${
+              fixedPriorIds.size === 1 ? " is" : "s are"
+            } now fixed.`
+          : ""
+      }</sub>`
+    : null;
+
   // Approve only when every lens that ran returned clean AND no failures AND
   // no blocked (could-not-inspect) lenses AND no above-threshold findings
   // survived dedupe. Any lens failure or block forces request-changes so the
-  // impl agent at least has a chance to address it.
+  // impl agent at least has a chance to address it. On an incremental run,
+  // every carried-over finding must also be fixed.
   if (
     allCleanVerdicts &&
     noFilteredComments &&
     noLensFailures &&
-    noBlockedLenses
+    noBlockedLenses &&
+    stillOpenPrior.length === 0
   ) {
     const checked = succeeded.map((s) => LENS_LABEL[s.lens]).join(" · ");
     const body = [
@@ -200,6 +270,8 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
       "✅ **Shopfloor review passed.** No issues found.",
       "",
       `<sub>Checked: ${checked}</sub>`,
+      ...(scopeNote ? ["", scopeNote] : []),
+      ...stateBlock([]),
     ].join("\n");
     return { kind: "approve", body, successfulLenses: succeeded.length };
   }
@@ -215,7 +287,9 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
     positionMap,
   );
 
-  const findingCount = filtered.length;
+  // Open prior findings are already posted inline on earlier reviews; they
+  // count toward the headline and are listed in the body, not re-posted.
+  const findingCount = filtered.length + stillOpenPrior.length;
   const headline =
     findingCount > 0
       ? `🔧 **Shopfloor review: ${findingCount} issue${
@@ -224,6 +298,10 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
       : `🔧 **Shopfloor review: changes requested** (iteration ${nextIteration}/${input.maxIterations})`;
 
   const bodyParts: string[] = [SHOPFLOOR_REVIEW_MARKER, headline];
+  if (scopeNote) {
+    bodyParts.push("");
+    bodyParts.push(scopeNote);
+  }
 
   // Concrete, anchored findings are explained in the inline comments; point
   // there and give a category breakdown rather than repeating per-lens prose.
@@ -237,7 +315,7 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
   }
   if (findingCount > 0) {
     const counts = new Map<Category, number>();
-    for (const c of filtered)
+    for (const c of [...filtered, ...stillOpenPrior])
       counts.set(c.category, (counts.get(c.category) ?? 0) + 1);
     bodyParts.push("");
     bodyParts.push("| Category | Count |");
@@ -263,6 +341,23 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
       const firstLine = c.body.split("\n", 1)[0];
       bodyParts.push(
         `- \`${c.path}:${c.line}\`${sideMarker} (${CATEGORY_LABEL[c.category]}): ${firstLine}`,
+      );
+    }
+  }
+
+  if (stillOpenPrior.length > 0) {
+    bodyParts.push("");
+    bodyParts.push(
+      `**${stillOpenPrior.length} issue${
+        stillOpenPrior.length === 1 ? "" : "s"
+      } from earlier reviews ${
+        stillOpenPrior.length === 1 ? "is" : "are"
+      } still open** (see the earlier inline comments):`,
+    );
+    for (const f of stillOpenPrior) {
+      const firstLine = f.body.split("\n", 1)[0];
+      bodyParts.push(
+        `- \`${f.path}:${f.line}\` (${CATEGORY_LABEL[f.category]}): ${firstLine}`,
       );
     }
   }
@@ -297,6 +392,8 @@ export function aggregateFindings(input: AggregateInput): AggregateOutcome {
       }
     }
   }
+
+  bodyParts.push(...stateBlock(filtered));
 
   return {
     kind: "request_changes",
