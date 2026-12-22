@@ -19,6 +19,10 @@ export interface GitOps {
   // Provisions the base branch as a local `origin/<baseRef>` ref so the review
   // lenses can diff the PR against it via `git diff origin/<baseRef> HEAD`.
   prepareReviewBase(opts: { baseRef: string }): Promise<void>;
+  // Fetches the commits an incremental review diffs between (the last
+  // reviewed commit and the PR head). Only called when review_scope is
+  // `incremental`.
+  prepareReviewDelta(opts: { shas: string[] }): Promise<void>;
 }
 
 export interface StageContext {

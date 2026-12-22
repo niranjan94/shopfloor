@@ -31,3 +31,34 @@ export const LensDecision = z.object({
   comments: z.array(ReviewComment).default([]),
 });
 export type LensDecision = z.infer<typeof LensDecision>;
+
+// Incremental re-review (review_scope: incremental). The lens reviews only the
+// commits since the last complete Shopfloor review and also reports, for each
+// open finding it was handed from that review, whether the new head fixes it.
+// A separate schema so full reviews keep the exact structured-output contract
+// they had before; `prior_findings` exists only on incremental runs.
+export const PriorFindingStatus = z.object({
+  id: z.string().min(1),
+  status: z.enum(["fixed", "open"]),
+});
+export type PriorFindingStatus = z.infer<typeof PriorFindingStatus>;
+
+export const IncrementalLensDecision = LensDecision.extend({
+  prior_findings: z.array(PriorFindingStatus).default([]),
+});
+export type IncrementalLensDecision = z.infer<typeof IncrementalLensDecision>;
+
+// What a lens runner hands the aggregator: a plain LensDecision on full runs,
+// plus `prior_findings` on incremental runs.
+export type LensResult = LensDecision & {
+  prior_findings?: PriorFindingStatus[];
+};
+
+// The comment category each lens owns. Also decides which lens judges whether
+// a carried-over finding is fixed on an incremental run.
+export const LENS_CATEGORY: Record<LensName, Category> = {
+  compliance: "compliance",
+  bugs: "bug",
+  security: "security",
+  smells: "smell",
+};

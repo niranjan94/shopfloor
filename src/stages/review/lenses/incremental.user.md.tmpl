@@ -1,0 +1,52 @@
+<context>
+Repository: {{ repo_owner }}/{{ repo_name }}
+Pull request: #{{ pr_number }} — {{ pr_title }}
+Review iteration: {{ iteration_count }}
+
+<pr_body>
+{{ pr_body }}
+</pr_body>
+
+<base_ref>{{ base_ref }}</base_ref>
+
+<review_scope>incremental</review_scope>
+
+This is an INCREMENTAL re-review. An earlier Shopfloor review already reviewed this pull request in full up to commit `{{ baseline_sha }}`. Review only what changed since then, up to the pull request head `{{ head_sha }}`, and say whether each earlier finding in `<prior_findings>` is now fixed.
+
+<delta_files>
+{{ delta_files }}
+</delta_files>
+
+`<delta_files>` is a JSON array of the files changed since `{{ baseline_sha }}` ({{ delta_lines }} changed lines in total). Run this ONE command to get that change; it is already quoted correctly, run it exactly as written:
+
+```
+{{ delta_diff_command }}
+```
+
+Both commits are fetched locally. The command compares two snapshots and needs no shared history. Do NOT use the three-dot `...` form.
+
+<changed_files>
+{{ changed_files }}
+</changed_files>
+
+`<changed_files>` is every file the whole pull request changes. For context you MAY read any file in the checkout, and you MAY see the whole pull request's change to a file with `git diff 'origin/{{ base_ref }}' HEAD -- '<path>'` (wrap the path in single quotes, escaping a literal single quote as `'\''`). Use this when you need to understand code the new change depends on. Do NOT re-review code outside the delta: it was already reviewed.
+
+Rules for this incremental review:
+
+- Raise a NEW comment only for a problem that the change since `{{ baseline_sha }}` introduces or exposes. Anchor it to a line the pull request changes.
+- Do NOT repeat a finding from `<prior_findings>` as a new comment. Report it in `prior_findings` instead.
+- For EVERY entry in `<prior_findings>`, add one object to the `prior_findings` array of your output: `{"id": "<id>", "status": "fixed"}` if the code at `{{ head_sha }}` no longer has the problem, otherwise `{"id": "<id>", "status": "open"}`. Line numbers in `<prior_findings>` refer to `{{ baseline_sha }}`; find the code at its current position before deciding. Mark `fixed` only after reading the current code. When unsure, mark `open`.
+- `verdict` covers NEW findings only: `clean` means the delta adds no new issue in your category (earlier findings are reported in `prior_findings`, not in `verdict`). `blocked` still means you could not read the delta.
+
+<prior_findings>
+{{ prior_findings_json }}
+</prior_findings>
+
+<plan_file_contents>
+{{ plan_file_contents }}
+</plan_file_contents>
+
+<issue_body>
+{{ issue_body }}
+</issue_body>
+</context>

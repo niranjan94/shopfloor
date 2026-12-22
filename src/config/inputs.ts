@@ -41,6 +41,15 @@ const DEFAULT_MODELS: Record<"claude" | "codex", Record<ModelKey, string>> = {
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh"] as const;
 export type Effort = (typeof EFFORT_LEVELS)[number];
 const effort = () => z.enum(EFFORT_LEVELS).default("high");
+// Optional effort override. Empty string means "inherit the per-lens effort".
+const optionalEffort = () =>
+  z
+    .union([z.literal(""), z.enum(EFFORT_LEVELS)])
+    .default("")
+    .transform((s) => (s === "" ? null : s));
+
+const REVIEW_SCOPES = ["full", "incremental"] as const;
+export type ReviewScope = (typeof REVIEW_SCOPES)[number];
 
 const SANDBOX_MODES = [
   "read-only",
@@ -149,6 +158,10 @@ const RawInputs = z
     plan_timeout_ms: num(1000).default("1200000"),
     impl_timeout_ms: num(1000).default("3600000"),
     review_timeout_ms_per_lens: num(1000).default("900000"),
+    review_scope: z.enum(REVIEW_SCOPES).default("full"),
+    review_incremental_max_lines: num(1).default("400"),
+    review_incremental_model: z.string().default(""),
+    review_incremental_effort: optionalEffort(),
     mode: z.enum(["auto", "resolve", "execute"]).default("auto"),
     stages: z.string().default(""),
   })
@@ -233,6 +246,16 @@ export function parseConfig(raw: Record<string, string | undefined>) {
     planTimeoutMs: parsed.plan_timeout_ms,
     implTimeoutMs: parsed.impl_timeout_ms,
     reviewTimeoutMsPerLens: parsed.review_timeout_ms_per_lens,
+    // Opt-in incremental re-review. `full` (default) re-reviews the whole PR
+    // diff on every push, exactly as before. `incremental` reviews only the
+    // commits since the last complete Shopfloor review on `synchronize`, with
+    // that review's open findings carried over (see review/incremental.ts).
+    reviewScope: parsed.review_scope,
+    reviewIncrementalMaxLines: parsed.review_incremental_max_lines,
+    // Blank means "use the per-lens model / effort", so an incremental run is
+    // only lighter when the caller asks for it.
+    reviewIncrementalModel: parsed.review_incremental_model || null,
+    reviewIncrementalEffort: parsed.review_incremental_effort,
     mode: parsed.mode,
     stages: parseStagesList(parsed.stages),
   } as const;

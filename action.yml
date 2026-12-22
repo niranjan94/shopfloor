@@ -237,6 +237,31 @@ inputs:
     description: Wall-clock timeout per review lens.
     required: false
     default: "900000"
+  review_scope:
+    description: |
+      What a re-review on a push reads. `full` (default) reviews the whole PR
+      diff on every push, as before. `incremental` reviews only the commits
+      since the last complete Shopfloor review on a `synchronize` push, and
+      carries that review's open findings over: each lens marks them fixed or
+      still open, and the PR is approved only when none remain and the new
+      commits raise nothing. A full review still runs on opened / reopened /
+      ready_for_review, when there is no earlier complete review, after a
+      force-push or rebase, and when the new change is over
+      review_incremental_max_lines.
+    required: false
+    default: "full"
+  review_incremental_max_lines:
+    description: With review_scope=incremental, the largest change (added + deleted lines in the PR's files since the last review) reviewed incrementally. Larger pushes get a full review.
+    required: false
+    default: "400"
+  review_incremental_model:
+    description: Optional model id for every lens on incremental re-reviews (e.g. a lighter model for small deltas). Blank uses each lens's normal model.
+    required: false
+    default: ""
+  review_incremental_effort:
+    description: Optional reasoning effort (low|medium|high|xhigh) for every lens on incremental re-reviews. Blank uses each lens's normal effort.
+    required: false
+    default: ""
   ssh_signing_key:
     description: Optional SSH signing key for commits.
     required: false

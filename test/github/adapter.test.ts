@@ -28,6 +28,7 @@ interface MockSet {
   getContent: MockFn;
   createOrUpdateFileContents: MockFn;
   getRepo: MockFn;
+  compareCommits: MockFn;
 }
 
 function makeMockOctokit(): {
@@ -66,6 +67,9 @@ function makeMockOctokit(): {
       .mockRejectedValue(Object.assign(new Error("nope"), { status: 404 })),
     createOrUpdateFileContents: vi.fn().mockResolvedValue({ data: {} }),
     getRepo: vi.fn().mockResolvedValue({ data: { default_branch: "main" } }),
+    compareCommits: vi
+      .fn()
+      .mockResolvedValue({ data: { status: "identical", files: [] } }),
   };
   const octokit: OctokitLike = {
     rest: {
@@ -95,6 +99,7 @@ function makeMockOctokit(): {
         createCommitStatus: mocks.createCommitStatus,
         getContent: mocks.getContent,
         createOrUpdateFileContents: mocks.createOrUpdateFileContents,
+        compareCommitsWithBasehead: mocks.compareCommits,
       },
       git: {
         getRef: mocks.getRef,

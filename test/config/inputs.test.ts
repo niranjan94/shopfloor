@@ -128,4 +128,38 @@ describe("parseConfig", () => {
       parseConfig({ ...baseInputs, stages: "triage,nonsense" }),
     ).toThrow();
   });
+
+  it("defaults review_scope to full, leaving review behaviour unchanged", () => {
+    const cfg = parseConfig(baseInputs);
+    expect(cfg.reviewScope).toBe("full");
+    expect(cfg.reviewIncrementalMaxLines).toBe(400);
+    expect(cfg.reviewIncrementalModel).toBeNull();
+    expect(cfg.reviewIncrementalEffort).toBeNull();
+  });
+
+  it("parses the incremental review inputs", () => {
+    const cfg = parseConfig({
+      ...baseInputs,
+      review_scope: "incremental",
+      review_incremental_max_lines: "250",
+      review_incremental_model: "claude-sonnet-4-6",
+      review_incremental_effort: "medium",
+    });
+    expect(cfg.reviewScope).toBe("incremental");
+    expect(cfg.reviewIncrementalMaxLines).toBe(250);
+    expect(cfg.reviewIncrementalModel).toBe("claude-sonnet-4-6");
+    expect(cfg.reviewIncrementalEffort).toBe("medium");
+  });
+
+  it("rejects an unknown review_scope or incremental effort", () => {
+    expect(() =>
+      parseConfig({ ...baseInputs, review_scope: "delta" }),
+    ).toThrow();
+    expect(() =>
+      parseConfig({ ...baseInputs, review_incremental_effort: "tiny" }),
+    ).toThrow();
+    expect(() =>
+      parseConfig({ ...baseInputs, review_incremental_max_lines: "0" }),
+    ).toThrow();
+  });
 });
